@@ -4735,10 +4735,71 @@ def render_model():
                     + [html.Div([html.Div(panel_model_compare(), className="col-12")], className="grid12")])
 
 
+# ============================================================================================
+# PHONE EDGE (owner 2026-11-28: "add the phone edges to the website"). Paper only; producer tables
+# phone_edge_summary / phone_edge_flips / phone_edge_projection (src/build_dashboard_dataset.py).
+# ============================================================================================
+_PHONE_LABELS = [("status", "Status"), ("counting_from_utc", "Counting from"), ("lines", "Lines"),
+                 ("flips_since_fix", "Flips since the fix"), ("flips_settled", "Settled"),
+                 ("paper_pnl_usd_since_fix", "Paper P&L since the fix ($)"),
+                 ("paper_c_per_contract_since_fix", "Per contract (c)"), ("pass_rule", "Pass rule"),
+                 ("resweep", "Re-sweep"), ("head_start", "Head start"), ("report_utc", "Last report (UTC)")]
+
+
+def panel_phone_edge():
+    """Hourly temperature markets: live airport weather readings heard by phone (paper)."""
+    summ, flips, proj = table("phone_edge_summary"), table("phone_edge_flips"), table("phone_edge_projection")
+    if summ.empty and proj.empty:
+        return card([html.H3("Hourly markets: airport weather readings by phone"),
+                     empty_state("Appears after the next hourly data publish.")])
+    kv = dict(zip(summ["key"], summ["value"])) if not summ.empty else {}
+    status = pd.DataFrame([{"Item": lbl, "Now": kv.get(k, "n/a")} for k, lbl in _PHONE_LABELS if k in kv])
+    body = [html.P("Kalshi's hourly temperature markets settle on the average of 5 to 8 airport weather stations "
+                   "in each city. Every station also reads its latest minute over an automated phone line, about a "
+                   "minute before Kalshi receives that same reading. We call those lines in the last 25 minutes of "
+                   "each hour. When a reading we hear moves the city's average across a market's strike, we buy the "
+                   "side it now favours, and keep buying the offers still priced on the old reading until Kalshi "
+                   "receives the new one.", className="lab-note", style={"maxWidth": "72ch"}),
+            pro_table(status, align_left=("Item", "Now"))]
+    if not proj.empty:
+        pv = proj.copy()
+        pv["chance"] = pv["chance"].map(lambda v: f"{100 * float(v):.0f}%")
+        pv["usd_mo"] = pv["usd_mo"].map(lambda v: f"{float(v):+,.0f}")
+        pv["book_usd_mo"] = pv["book_usd_mo"].map(lambda v: f"{float(v):+,.0f}")
+        pv = pv.rename(columns={"scenario": "Scenario", "chance": "Chance", "flips_mo": "Flips a month",
+                                "usd_mo": "Strategy $ a month", "book_usd_mo": "$1,000 book $ a month",
+                                "what_happens": "What happens"})
+        body += [html.H4("Monthly outlook by scenario (paper)", style={"margin": "14px 0 4px"}),
+                 pro_table(pv, align_left=("Scenario", "What happens"))]
+    if not flips.empty:
+        fv = flips.rename(columns={"decided_utc": "Time (UTC)", "city": "City", "strike_f": "Strike (F)",
+                                   "side": "Side", "min_to_close": "Min to close", "contracts": "Contracts",
+                                   "resweep_contracts": "Of which re-sweep", "avg_price": "Avg price",
+                                   "result": "Result", "paper_pnl_usd": "Paper P&L ($)"})
+        body += [html.H4("Flips since the engine fix", style={"margin": "14px 0 4px"}),
+                 pro_table(fv, max_rows=25, align_left=("City", "Side", "Result"))]
+    return panel("Hourly markets: airport weather readings by phone", body,
+                 caption="Paper only. Flips count from the engine fix on Nov 28 22:10 UTC; the scenario table is a "
+                         "range of outcomes, not a forecast, and the week-long paper test decides.",
+                 drawer=("How it works: automated calls to 10 airport weather phone lines (New York, Chicago, Los "
+                         "Angeles, Miami) in the last 25 minutes of every hour, with extra calling in the last 10. A "
+                         "heard reading counts only if it is newer than what Kalshi has received for that station. "
+                         "Fills walk the public order book within 10c of the first price (at most 90c); re-sweep "
+                         "keeps taking new offers at or below that limit until Kalshi receives the reading. Nothing "
+                         "here is a real trade: no account, no orders. Before Nov 28 22:10 UTC the engine compared "
+                         "readings with a 5-minute-old index, so its 4 flips were not real flips; they are excluded "
+                         "and were removed from the $1,000 paper run. Per-flip values come from held-out order-book "
+                         "data (64 flips at 3 to 10 minutes, 10 at 0 to 3), flip counts from a call simulator "
+                         "calibrated to the live calls; the pass rule is 40 settled flips averaging +10c or more "
+                         "per contract with a 95% range above zero. The $1,000-book column books only each flip's "
+                         "first fill at $100 (under 10 minutes) or $50, at most 10% of the book."))
+
+
 def render_edges():
     """Edges & Validation = the old Edges + Multi-City + Forward-Validation pages."""
     return html.Div(
-        [section("Edges & Validation — Per-City Signal & Pre-Registered Gates")]
+        [section("Edges & Validation — Per-City Signal & Pre-Registered Gates"),
+         html.Div([html.Div(panel_phone_edge(), className="col-12")], className="grid12")]
         + _content_edges_core()
         + [html.Div([html.Div(panel_dailylow_edge(), className="col-12")], className="grid12"),
            html.H3("Multi-City S1", style={"margin": "14px 0 4px"})]
@@ -4923,10 +4984,10 @@ LAB_BUCKETS = [
          fields=[("edge", "Edge ¢/ct", 9.7), ("cities", "Cities", 8), ("tpc", "Trades per city-month", 1),
                  ("stake", "$ a trade", 10), ("months", "Winter months", 5)],
          k=dict(price=0.50, depth=30, hold=20, lo=-9.0, hi=30.0)),
-    dict(id="phone", sid=None, name="Hourly head start, phone", status="Testing", kind="phone", on=False,
-         cap="Airport weather lines read the temperature 25 to 95 s before Kalshi shows it. First test Nov 27.",
-         fields=[("calls", "Calls a day", 150), ("rate", "% of calls that trade", 4), ("edge", "Edge ¢/ct", 5.4),
-                 ("contracts", "Contracts", 30), ("cost", "Cost a call ¢", 2)],
+    dict(id="phone", sid=None, name="Hourly flips, phone", status="Testing", kind="phone", on=False,
+         cap="Airport weather lines read the minute about a minute before Kalshi has it. Paper test since Nov 28.",
+         fields=[("calls", "Answered calls a day", 600), ("rate", "% of calls that give a flip", 0.23),
+                 ("edge", "Edge ¢/ct", 16), ("contracts", "Contracts a flip", 500), ("cost", "Cost a call ¢", 1.4)],
          k=dict(price=0.50, depth=30, hold=0.04)),
     dict(id="radio", sid=None, name="Hourly head start, radio", status="Idea", kind="radio", on=False,
          cap="An always-on aviation weather radio in Miami hears every change. Needs a receiver and a legal check.",
@@ -4965,8 +5026,8 @@ LAB_TESTS = [
     ("GEFS-width challenger", None, "Testing", "Logs an Edge #1 variant that sizes width from GEFS.",
      "Beats Edge #1 on the same days."),
     ("Snow at month start", None, "Testing", "Forward from Dec 1, logging only.", "A readable record after March 2027."),
-    ("Hourly head start, phone", None, "Testing", "Automated calls to the Islip and Long Beach weather lines.",
-     "Voice ahead of Kalshi by 60 seconds or more (median) and 90% of readings correct."),
+    ("Hourly flips, phone", None, "Testing", "Automated calls to 10 airport weather lines in 4 cities.",
+     "40 settled flips averaging +10c or more per contract, 95% range above zero."),
     ("Hourly head start, radio", None, "Idea", "Needs a receiver and a legal check.",
      "A paper test on recorded broadcasts before any money."),
     ("Maker orders for Edge #1", None, "Testing", "Logs whether resting orders would beat taking the price.",
@@ -5105,7 +5166,7 @@ def _lab_test_board(buckets):
         elif sid:
             prog = "No settled trades yet."
         else:
-            prog = {"Hourly head start, phone": "One lead measured so far: 28 seconds ahead.",
+            prog = {"Hourly flips, phone": "Counting from Nov 28 22:10 UTC (engine fix); head start switched off.",
                     "Snow at month start": "Starts Dec 1.", "Hourly head start, radio": "Not started."}.get(name, "Logging.")
         trs.append(html.Tr([html.Td(html.Span(name, className="lab-bname"), className="pt-td pt-l"),
                             html.Td(html.Span(status, className=f"badge {_LAB_CHIP.get(status, 'neut')}"),
