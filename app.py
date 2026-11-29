@@ -4017,13 +4017,18 @@ def _phone_flips_table(flips, max_rows=10):
     f["avg_price"] = pd.to_numeric(f.get("avg_price"), errors="coerce").map(
         lambda v: "—" if v != v else f"{100 * v:.0f}c")
     f["contracts"] = pd.to_numeric(f.get("contracts"), errors="coerce").map(lambda v: "—" if v != v else f"{v:,.0f}")
+    if "book_contracts" in f.columns:                 # 11-29: the $1,000 book's own slice, next to the strategy fill
+        f["book_contracts"] = pd.to_numeric(f["book_contracts"], errors="coerce").map(
+            lambda v: "—" if v != v else f"{v:,.0f}")
     f["side"] = f["side"].astype(str).str.upper()
-    cols = [c for c in ("time_et", "city", "strike_f", "side", "min_to_close", "avg_price",
-                        "contracts", "result", "paper_pnl_usd") if c in f.columns]   # never line names (Aegis 11-29)
+    cols = [c for c in ("time_et", "city", "strike_f", "side", "min_to_close", "avg_price", "result",
+                        "contracts", "paper_pnl_usd", "book_contracts", "book_pnl_usd")
+            if c in f.columns]                        # never line names (Aegis 11-29)
     fv = f[cols].rename(columns={
         "time_et": "Time", "city": "City", "strike_f": "Strike (°F)",
-        "side": "Bought", "min_to_close": "Min to close", "avg_price": "Avg price", "contracts": "Contracts",
-        "result": "Result", "paper_pnl_usd": "Paper P&L ($)"})
+        "side": "Bought", "min_to_close": "Min to close", "avg_price": "Avg price", "result": "Result",
+        "contracts": "Strategy contracts", "paper_pnl_usd": "Strategy P&L ($)",
+        "book_contracts": "$1,000 book contracts", "book_pnl_usd": "$1,000 book P&L ($)"})
     return pro_table(fv, max_rows=max_rows, align_left=("Time", "City", "Bought", "Result"))
 
 
@@ -4033,8 +4038,9 @@ def panel_phone_flips_recent():
     if flips.empty:
         return card([html.H3("Latest hourly phone flips"), empty_state("Appears after the next data publish.")])
     return panel("Latest hourly phone flips", [_phone_flips_table(flips, 8)],
-                 caption="The strategy's own paper fills (first fill plus re-sweeps), newest first. A blank P&L means "
-                         "the market has not settled yet. Paper only: no account, no orders.",
+                 caption="Newest first. Strategy columns are the engine's whole paper fill (first fill plus re-sweeps); "
+                         "the $1,000 book columns are the slice the book actually took. A dash means not settled or "
+                         "not booked yet. Paper only: no account, no orders.",
                  drawer=("Each row is one market and side. 'Min to close' is how long the hourly market had left "
                          "when we bought; 'Avg price' is the average paid per contract across the fills. The "
                          "$1,000 book takes only a slice of each first fill; its rule is on the $1,000 run page."))
@@ -4063,9 +4069,9 @@ def panel_run_phone():
     if not flips.empty:
         body.append(html.Div(_phone_flips_table(flips, 8), style={"marginTop": "10px"}))
     return panel("Hourly phone flips in the book", body,
-                 caption=("Paper only, and far too few flips to judge yet. The table shows the strategy's own fills; "
-                          "the $1,000 book takes a slice of each first fill: "
-                          + kv.get("book_sizing", "see the Edges page") + "."),
+                 caption=("Paper only, and far too few flips to judge yet. The '$1,000 book' columns are what this book "
+                          "actually took; the strategy columns are the engine's whole fill. The book takes a slice of "
+                          "each first fill: " + kv.get("book_sizing", "see the Edges page") + "."),
                  drawer=("How a flip happens: we call airport weather phone lines that read out the latest minute "
                          "about a minute before Kalshi receives it. When the reading moves a city's hourly index "
                          "across a market's strike, the paper engine buys the side it now favours at the public "
