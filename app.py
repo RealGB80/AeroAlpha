@@ -1816,10 +1816,10 @@ def panel_run_header():
              "var(--ink)" if si_pct is None else (GREEN if si_pct >= 0 else RED)),
         tile("CASH", f"${cash_f:,.2f}", f"{cash_pct:.0f}% · uninvested bankroll", "var(--ink)"),
         tile("IN POSITIONS", f"${pos_f:,.2f}", f"{pos_pct:.0f}% · market value of open holds", NEUTRAL),
-        tile("ACTIVE · PAPER", f"${active_p}", f"{nactive} streams · paper, pre-gate", GREEN),
-        tile("STAGED · $0 LIVE", f"${staged_z}", f"{nstaged} streams · Kelly {kf}x · awaits gate", NEUTRAL),
-        tile("LIVE REAL-DEPLOY", f"${live_real}", "no real money, no orders", AMBER),
-        tile("GATES PASSED", f"{npass}/{ngate}", "real deploy needs a PASS", AMBER),
+        tile("PHONE FLIPS", *_phone_book_tile(), GREEN),
+        tile("STREAMS TRADING", f"{nactive}", f"paper stakes ${active_p} a round · {nstaged} waiting", "var(--ink)"),
+        tile("REAL MONEY", f"${live_real}", "no account, no orders", AMBER),
+        tile("TESTS PASSED", f"{npass}/{ngate}", "a stream needs a pass before real money", AMBER),
     ]
     # headline projection stats (read straight from the curated run_projection table so they always match the
     # fan). median +14.63%/m / stress +0.70%/m (~breakeven) for the 7-stream warm book.
@@ -1853,9 +1853,7 @@ def panel_run_header():
         f"Run {len(segs) or 1} (current): {reset_date} → now — ${eq} ({delta/10.0:+.1f}%), max drawdown "
         f"{cur_dd}% (settled paper). Settled-paper pace "
         + ("—" if pace_f is None else f"{pace_f:+.2f}%/mo")
-        + f" vs the backtest projection's median {med_str} and stress {stress_str}."
-        + (" The settled-paper pace is BELOW even the stress case." if (pace_f is not None and stress_mo is not None
-                                                                     and pace_f < 100 * stress_mo) else "")))
+        + " (the phone flips joined on November 28)."))
     headline = (f"Run history: started {inception} and rebaselined to $1,000 {len(segs) - 1} time(s) — "
                 f"{si_pct:+.1f}% since inception with every run chained." if (si_pct is not None and len(segs) > 1)
                 else f"The $1,000 paper run since {reset_date}.")
@@ -2645,25 +2643,21 @@ def _panel_run_projection_realized(d):
     fig.add_scatter(x=months, y=rp5, mode="lines", name="P5 (settled-paper pace)",
                     line=dict(color=RED, width=1.4, dash="dot"),
                     hovertemplate="month %{x}<br>P5 $%{y:,.0f}<extra></extra>")
-    fig.add_scatter(x=months, y=bmed, mode="lines", name="June backtest model median (NOT realized)",
-                    line=dict(color=AMBER, width=1.6, dash="dash"),
-                    hovertemplate="month %{x}<br>backtest-model median $%{y:,.0f}<extra></extra>")
     top = max(rp95) * 1.35
     fig.add_hline(y=1000, line=dict(color=NEUTRAL, width=1, dash="dash"))
     fig.update_yaxes(title="paper equity ($)", tickprefix="$", tickformat=",.0f", range=[min(rp5) * 0.9, top])
     fig.update_xaxes(title="forward month", nticks=13)
-    cap = (f"If the next 12 months look like the current run (bootstrapped from its {nwk} actual weeks since "
+    cap = (f"If the next 12 months look like the current run so far (resampled from its {nwk} actual weeks since "
            f"{since}): median ${rmed[-1]:,.0f} (P5 ${rp5[-1]:,.0f} / P95 ${rp95[-1]:,.0f}) from ${start:,.0f}. "
-           f"The amber dashed line is the June backtest model ({100 * bt_mo:+.1f}%/mo median, ${bmed[-1]:,.0f} "
-           f"after a year) — it leaves the chart because the run has not realized it. Paper model, $0 real.")
-    return panel("Projected Paper Equity — Settled-Paper Pace vs the Backtest Model",
+           "Almost all of those weeks predate the hourly phone flips (in the book since November 28), so the fan "
+           "does not reflect them yet; their scenario range is on the Edges page. Paper model, $0 real.")
+    return panel("Projected paper equity — If the next year looks like this run so far",
                  [graph(_tpl(fig, h=320))], caption=cap,
                  drawer=("Green fan = 20,000 seeded paths built by resampling WHOLE WEEKS of the current run's "
                          "actual settled-paper daily results (weeks keep the lumpiness — a few big winners carry "
                          "most months), compounded for 12 months. It assumes the future resembles the run so "
-                         "far; it is not a forecast. Amber dashed = the June Kelly backtest model the page used "
-                         "to show as THE projection; it is kept for comparison only. Paper $1,000, never "
-                         "realized P&L, $0 real."),
+                         "far; it is not a forecast. The June backtest line it used to show (the old day-ahead "
+                         "book) was removed on 2026-11-29. Paper $1,000, never realized P&L, $0 real."),
                  id="run-projection-card")
 
 
@@ -2797,8 +2791,13 @@ def panel_gate_board():
     if d.empty:
         return card([html.H3("Deploy-Gate Board"), empty_state("Fills from the $1,000 staged-harness ledger.")])
     has_state = "paper_state" in d.columns
-    rows = []
+    if has_state:                                    # 11-29: phone flips first, then active, waiting, dropped
+        _st = d["paper_state"].astype(str).str.upper()
+        d = d.assign(_o=_st.map({"ACTIVE": 1, "SCHEDULED": 2, "STAGED": 3, "DROPPED": 9}).fillna(5)
+                     - (d["gate"].astype(str) == "PHONE_T5").astype(int)).sort_values("_o", kind="stable")
+    rows, dropped_rows = [], []
     for _, r in d.iterrows():
+        is_dropped = has_state and str(r.get("paper_state") or "").upper() == "DROPPED"
         kind, col, lbl = _GATE_STATUS_STYLE.get(r["status"], ("neut", NEUTRAL, str(r["status"]).upper()))
         nset = int(r["n_settled"] or 0); nreq = int(r["n_required"] or 1)
         pct = min(100, int(100 * nset / max(nreq, 1)))
@@ -2838,7 +2837,7 @@ def panel_gate_board():
                           style={"fontWeight": "700", "color": (NEUTRAL if stake > 0 else DIM)}),
                 html.Span("  · $0 until gate PASS", className="sub",
                           style={"fontSize": "10px", "color": AMBER})], className="gb-stake")
-        rows.append(html.Div([
+        (dropped_rows if is_dropped else rows).append(html.Div([
             html.Div([html.Div(r["edge_label"], className="gb-name"),
                       html.Div([state_chip, badge(lbl, kind)],
                                style={"display": "flex", "gap": "5px"})], className="gb-head"),
@@ -2861,11 +2860,17 @@ def panel_gate_board():
             className="gb-card", style=({"borderLeft": f"3px solid {GREEN}"} if is_active else {})))
     n_active = sum(1 for _, r in d.iterrows()
                    if has_state and str(r.get("paper_state") or "").upper() == "ACTIVE")
-    return panel("Deploy-Gate Board — Active vs Staged, and What Unlocks REAL Capital",
-                 [html.Div(rows, className="gb-grid")],
-                 caption=(f"Each stream's paper state ({n_active} ACTIVE · PAPER vs the rest STAGED), its original "
-                          f"BACKTEST edge, its FORWARD record on the sample its gate actually counts, and the gate "
-                          f"engine's current verdict. REAL deploy ($0 live) still needs a gate PASS."),
+    body = [html.Div(rows, className="gb-grid")]
+    if dropped_rows:
+        body.append(html.Details([html.Summary(f"Dropped streams ({len(dropped_rows)}): history only, no new paper "
+                                               "positions, their monitors still log"),
+                                  html.Div(dropped_rows, className="gb-grid")], style={"marginTop": "10px"}))
+    return panel("Streams and their tests — What each must pass before real money",
+                 body,
+                 caption=(f"{n_active} streams trade in the paper book, hourly phone flips first. Each card shows "
+                          "the stream's original backtest or simulation, its live paper record on the sample its "
+                          "pre-registered test counts, and that test's progress. Real money stays $0 until a test "
+                          "passes."),
                  drawer=(f"Each paper stream shows its PAPER state ({n_active} green ACTIVE · PAPER vs the rest "
                          "STAGED), the SPECIFIC pre-registered gate it must pass (docs/FORWARD_PROTOCOL A2/A3/"
                          "A4), forward progress, and its stake. ACTIVE = user-activated in the $1,000 PAPER run "
@@ -2905,8 +2910,10 @@ def panel_staged_alloc():
                      _cap("Every stream is STAGED at $0 until its forward gate passes."),
                      empty_state("No stake yet.")])
     colors = [GREEN if a else NEUTRAL for a in d["is_active"]]
-    labels = [f"{lbl}  ·  {'ACTIVE' if a else 'STAGED'}"
-              for lbl, a in zip(d["edge_label"], d["is_active"])]
+    _nm = d["stream"].astype(str).map(_STREAM_NAMES) if "stream" in d.columns else d["edge_label"]
+    labels = [f"{(nm if isinstance(nm, str) else str(lbl).split(' · ')[0].capitalize())}"
+              f"  ·  {'trading' if a else 'waiting'}"
+              for nm, lbl, a in zip(_nm, d["edge_label"], d["is_active"])]
     fig = go.Figure()
     fig.add_bar(y=labels, x=d["alloc"], orientation="h", marker_color=colors,
                 text=[f"${v:,.2f}" for v in d["alloc"]], textposition="outside", cliponaxis=False,
@@ -2915,17 +2922,16 @@ def panel_staged_alloc():
                               "<br>%{customdata[0]} · edge %{customdata[1]:+.2f}c"
                               "<br>paper only — $0 REAL until gate PASS<extra></extra>")
     fig.update_layout(title=None, margin=dict(l=210, r=44, t=10, b=36))
-    fig.update_xaxes(title="paper allocation ($ — $0 REAL until gate PASS)", tickprefix="$", tickformat=",.0f")
-    fig.update_yaxes(title="")
+    fig.update_xaxes(title="paper stake per trade ($)", tickprefix="$", tickformat=",.0f")
+    fig.update_yaxes(title="", tickmode="array", tickvals=labels, ticktext=labels)   # every stream labelled
     active_total = float(d[d["is_active"]]["alloc"].sum())
     staged_total = float(d[~d["is_active"]]["alloc"].sum())
-    return card([html.H3("Per-Stream Allocation — Active (Paper) vs Staged"),
-                 _cap(f"GREEN = ACTIVE in the $1,000 PAPER run (${active_total:,.2f} total — warm streams "
-                      f"user-activated ahead of the gate, plus any cold stream auto-staged once the season "
-                      f"turns AND its gate passes); NEUTRAL = STAGED at $0 live (${staged_total:,.2f}, the gate "
-                      f"still governs). The cold-season daily-low streams carry the largest STAGED stakes. "
-                      f"All are $0 REAL today — REAL deploy needs a gate PASS. Paper model, never realized P&L."),
-                 graph(_tpl(fig, h=320, legend=False))])
+    return card([html.H3("Stake per trade, by stream"),
+                 _cap(f"Green = trading in the $1,000 paper run (${active_total:,.2f} across "
+                      f"{int(d['is_active'].sum())} streams, per trade); grey = waiting for its season or its test "
+                      f"(${staged_total:,.2f}). The phone flips' bar is the most a flip can take: up to $150, never "
+                      f"more than 10% of the book. Paper only; real money stays $0."),
+                 graph(_tpl(fig, h=max(320, 34 * len(d) + 70), legend=False))])
 
 
 def panel_open_positions():
@@ -3200,16 +3206,17 @@ def _book_adjustment_notice():
 def render_bankroll():
     reset_date = _run_meta("reset_date", "—")
     inception = _run_meta("inception_date", "—")
-    return html.Div([section("$1,000 Paper Run — Honest Gate Tracker"),
-                     html.Div([f"The $1,000 paper bankroll — running since {inception}, rebaselined to $1,000 "
-                               f"(most recently on {reset_date}); every earlier run and its result is shown, not "
-                               "archived away — and the pre-registered gates that govern it. ",
-                               html.B("LIVE capital today = $0"), " — every edge is STAGED until its "
-                               "forward gate passes. No orders, no account, no real money anywhere. Every figure "
-                               "is paper/backtest/forward, never realized P&L."], className="sub",
-                              style={"marginBottom": "12px"}),
+    return html.Div([section("$1,000 Paper Run — Where the book stands"),
+                     html.Div([f"A hypothetical $1,000 book that takes the paper trades our active streams make, "
+                               f"sized by fixed rules and marked to public quotes. It has run since {inception} and "
+                               f"was last reset to $1,000 on {reset_date}; earlier runs stay on the chart. "
+                               + _phone_book_since_sentence(),
+                               html.B("No account, no orders, no real money"), ": every figure is paper."],
+                              className="sub", style={"marginBottom": "12px"}),
                      _book_adjustment_notice(),
                      panel_run_header(),
+                     html.Div([html.Div(panel_run_phone(), className="col-12")], className="grid12",
+                              style={"marginTop": "10px"}),
                      html.Div([html.Div(panel_run_equity(), className="col-5"),
                                html.Div(panel_staged_alloc(), className="col-7")], className="grid12",
                               style={"marginTop": "10px"}),
@@ -3222,8 +3229,7 @@ def render_bankroll():
                      html.Div([html.Div(panel_run_projection(), className="col-12")], className="grid12",
                               style={"marginTop": "10px"}),
                      html.Div([html.Div(panel_gate_board(), className="col-12")], className="grid12"),
-                     html.Div([html.Div(panel_open_positions(), className="col-12")], className="grid12"),
-                     html.Div([html.Div(panel_research_edge_signals(), className="col-12")], className="grid12")])
+                     html.Div([html.Div(panel_open_positions(), className="col-12")], className="grid12")])
 
 
 def card(children, cls="", **kw):
@@ -3828,7 +3834,7 @@ def panel_scalability_headroom():
 
 
 # ============================== PAGES ==============================
-_STREAM_NAMES = {"UNC_NEWCITY_high": "Edge #1, 5 pm entry", "UNC_NEWCITY_3PM_high": "Edge #1, 3 pm entry",
+_STREAM_NAMES = {"PHONE_FLIP_hourly": "Hourly phone flips", "UNC_NEWCITY_high": "Edge #1, 5 pm entry", "UNC_NEWCITY_3PM_high": "Edge #1, 3 pm entry",
                  "UNC_LAUNCH_high": "Edge #1, new-city launches", "NEWCITY_LOWS_low": "Newer-city lows",
                  "LOWS_LAUNCH_low": "Low-temperature launches", "RAIN_MONTHEND_NO": "Month-end rain",
                  "GLOBAL_TEMP_INFO": "Global temperature", "REV_NEWCITY_high": "Summer revision (from May 2027)"}
@@ -3909,6 +3915,8 @@ def _book_table():
     a = g[g["paper_state"].astype(str).str.upper().isin(["ACTIVE", "SCHEDULED"])].copy()
     if a.empty:
         return empty_state("No stream is trading in the paper book right now.")
+    a["_o"] = (a["stream"].astype(str) != "PHONE_FLIP_hourly").astype(int)       # phone flips first (11-29)
+    a = a.sort_values("_o", kind="stable")
 
     def num(v):
         try:
@@ -3930,6 +3938,14 @@ def _book_table():
         live_txt = ("starts with the first settlement" if n == 0 or fm is None else
                     f"{n} settled, {fm:+.1f}c average" + (" (too few to judge)" if n < 30 else ""))
         size_txt = "from May 2027" if state == "SCHEDULED" else ("—" if stake is None else f"${stake:,.0f} a trade")
+        if sid == "PHONE_FLIP_hourly":
+            lo2, hi2 = num(r.get("fwd_ci_lo")), num(r.get("fwd_ci_hi"))
+            live_txt = ("starts with the first settled flip" if n == 0 or fm is None else
+                        f"{n} of 40 test flips settled, {fm:+.1f}c average"
+                        + (f" (95% range {lo2:+.0f} to {hi2:+.0f})" if lo2 is not None and hi2 is not None else "")
+                        + ", far too few to judge")
+            bt_txt = "not tested this way" if bt is None else f"{bt:+.2f}c (call simulator, no range)"
+            size_txt = "up to $150 a flip"
         rows.append(html.Tr([html.Td(_STREAM_NAMES.get(sid, sid), className="pt-td pt-l"),
                              html.Td(bt_txt, className="pt-td pt-r"),
                              html.Td(live_txt, className="pt-td pt-l"),
@@ -3939,6 +3955,123 @@ def _book_table():
                                html.Th("Live paper record", className="pt-th pt-l"),
                                html.Th("Size now", className="pt-th pt-r")]))
     return html.Div(html.Table([head, html.Tbody(rows)], className="pro-table"), className="pt-wrap")
+
+
+def _phone_kv():
+    """phone_edge_summary as {key: value} (paper)."""
+    sm = table("phone_edge_summary")
+    if sm.empty or "key" not in sm.columns:
+        return {}
+    return dict(zip(sm["key"].astype(str), sm["value"].astype(str)))
+
+
+def _phone_book_tile():
+    kv = _phone_kv()
+    try:
+        b = float(kv.get("book_pnl_usd"))
+    except (TypeError, ValueError):
+        return "—", "appears after the next data publish"
+    return f"{'+' if b >= 0 else '−'}${abs(b):,.2f}", f"{kv.get('book_flips', '0')} flips booked · paper"
+
+
+def _phone_book_since_sentence():
+    b, n = _phone_book_tile()
+    return "" if b == "—" else f"The hourly phone flips have added {b} since November 28 ({n}). "
+
+
+def _phone_lead_sentence():
+    kv = _phone_kv()
+    if not kv:
+        return None
+    try:
+        n = int(kv.get("t5_n", kv.get("flips_settled", "0")))
+    except ValueError:
+        n = 0
+    if n == 0:
+        return ("Hourly phone flips are the main stream now; none has settled yet since the November 28 engine "
+                "fix.")
+    rng, mc = kv.get("t5_range_c", "n/a"), kv.get("t5_mean_c", "n/a")
+    out = (f"Hourly phone flips are the main stream now. {n} have settled since the November 28 engine fix"
+           + (f", averaging {mc}c a contract" if mc != "n/a" else "")
+           + (f" (95% range {rng}c)" if rng != "n/a" else ""))
+    try:
+        b = float(kv.get("book_pnl_usd"))
+        out += f", and they have added {'+' if b >= 0 else '−'}${abs(b):,.2f} to the paper book"
+    except (TypeError, ValueError):
+        pass
+    return out + (". That is far too few to judge: the pre-registered test is read at 40 flips or on "
+                  "December 12.")
+
+
+def _phone_flips_table(flips, max_rows=10):
+    f = flips.head(max_rows).copy()
+
+    def _out(r):
+        res, side = str(r.get("result") or ""), str(r.get("side") or "")
+        if res == "no fill":
+            return "no fill"
+        if res in ("yes", "no"):
+            return "won" if res == side else "lost"
+        return "open"
+    f["result"] = f.apply(_out, axis=1)
+    f["avg_price"] = pd.to_numeric(f.get("avg_price"), errors="coerce").map(
+        lambda v: "—" if v != v else f"{100 * v:.0f}c")
+    f["contracts"] = pd.to_numeric(f.get("contracts"), errors="coerce").map(lambda v: "—" if v != v else f"{v:,.0f}")
+    f["side"] = f["side"].astype(str).str.upper()
+    cols = [c for c in ("time_et", "city", "strike_f", "side", "min_to_close", "avg_price",
+                        "contracts", "result", "paper_pnl_usd") if c in f.columns]   # never line names (Aegis 11-29)
+    fv = f[cols].rename(columns={
+        "time_et": "Time", "city": "City", "strike_f": "Strike (°F)",
+        "side": "Bought", "min_to_close": "Min to close", "avg_price": "Avg price", "contracts": "Contracts",
+        "result": "Result", "paper_pnl_usd": "Paper P&L ($)"})
+    return pro_table(fv, max_rows=max_rows, align_left=("Time", "City", "Bought", "Result"))
+
+
+def panel_phone_flips_recent():
+    """Overview: the latest hourly phone flips (strategy paper fills)."""
+    flips = table("phone_edge_flips")
+    if flips.empty:
+        return card([html.H3("Latest hourly phone flips"), empty_state("Appears after the next data publish.")])
+    return panel("Latest hourly phone flips", [_phone_flips_table(flips, 8)],
+                 caption="The strategy's own paper fills (first fill plus re-sweeps), newest first. A blank P&L means "
+                         "the market has not settled yet. Paper only: no account, no orders.",
+                 drawer=("Each row is one market and side. 'Min to close' is how long the hourly market had left "
+                         "when we bought; 'Avg price' is the average paid per contract across the fills. The "
+                         "$1,000 book takes only a slice of each first fill; its rule is on the $1,000 run page."))
+
+
+def panel_run_phone():
+    """$1,000 run: the phone-flip stream in the book (owner 2026-11-29: phone-first)."""
+    kv, flips = _phone_kv(), table("phone_edge_flips")
+    if not kv and flips.empty:
+        return card([html.H3("Hourly phone flips in the book"), empty_state("Appears after the next data publish.")])
+
+    def tile(label, value, sub, accent="var(--ink)"):
+        return html.Div([html.Div(label, className="label"),
+                         html.Div([html.Span(value, className="val mono", style={"color": accent})]),
+                         html.Div(sub, className="sub", style={"fontSize": "10.5px", "marginTop": "2px"})],
+                        className="card kpi")
+    bv, bs = _phone_book_tile()
+    m, rng = kv.get("t5_mean_c", "n/a"), kv.get("t5_range_c", "n/a")
+    tiles = [tile("IN THE $1,000 BOOK", bv, bs, GREEN),
+             tile("TEST FLIPS SETTLED", f"{kv.get('t5_n', kv.get('flips_settled', '0'))} of 40",
+                  "far too few to judge; read at 40 or on Dec 12"),
+             tile("PER CONTRACT SO FAR", "n/a" if m == "n/a" else f"{m}c",
+                  "95% range " + rng + "c" if rng != "n/a" else "first fills, after fees", GREEN),
+             tile("LAST FLIP", (kv.get("last_flip") or "—").split(" (")[0], (kv.get("last_flip") or "").split(", ")[-1])]
+    body = [html.Div(tiles, className="grid kpi-strip")]
+    if not flips.empty:
+        body.append(html.Div(_phone_flips_table(flips, 8), style={"marginTop": "10px"}))
+    return panel("Hourly phone flips in the book", body,
+                 caption=("Paper only, and far too few flips to judge yet. The table shows the strategy's own fills; "
+                          "the $1,000 book takes a slice of each first fill: "
+                          + kv.get("book_sizing", "see the Edges page") + "."),
+                 drawer=("How a flip happens: we call airport weather phone lines that read out the latest minute "
+                         "about a minute before Kalshi receives it. When the reading moves a city's hourly index "
+                         "across a market's strike, the paper engine buys the side it now favours at the public "
+                         "order book. The pre-registered test (40 settled flips, +10c or more a contract, 95% range "
+                         "above zero) decides whether this stream is real; until then every dollar here is paper."),
+                 id="run-phone-card")
 
 
 def render_overview():
@@ -3963,17 +4096,7 @@ def render_overview():
               f"{'up' if u >= 0 else 'down'} ${abs(u):,.0f} on current quotes: " + ", ".join(parts) + ".")
     elif bp is not None:
         p2 = "No positions are open right now; new ones are placed in the evening for the next day's markets."
-    g = table("run_gates")
-    p3 = None
-    if not g.empty and "stream" in g.columns:
-        e1 = g[g["stream"] == "UNC_NEWCITY_high"]
-        if not e1.empty:
-            n1 = int(pd.to_numeric(e1["n_settled"], errors="coerce").fillna(0).iloc[0])
-            m1 = pd.to_numeric(e1["fwd_mean_c"], errors="coerce").iloc[0]
-            p3 = ("Edge #1, the main stream, " + (f"has settled {n1} paper trades since November 23, averaging "
-                  f"{m1:+.1f}c a contract. " if n1 and m1 == m1 else "has no settled paper trades yet. ")
-                  + "That is far too few to judge. Its size stays small until 50 closing-line readings "
-                    "average at or above zero.")
+    p3 = _phone_lead_sentence()
     disc = html.Div([html.Div(f"{now_et.strftime('%A')}, {now_et.strftime('%B')} {now_et.day}", className="disc-date"),
                      html.H1(head, className="disc-head"),
                      html.P(p1)] + ([html.P(p2)] if p2 else []) + ([html.P(p3)] if p3 else []) +
@@ -3995,11 +4118,10 @@ def render_overview():
                  _book_table()])
     return html.Div([disc,
                      html.Div([html.Div(book, className="col-12")], className="grid12"),
-                     html.Div([html.Div(panel_alerts(), className="col-5"),
-                               html.Div(panel_city_network(), className="col-7")], className="grid12"),
-                     html.Div([html.Div(panel_strategy_perf(), className="col-12")], className="grid12"),
-                     html.Div([html.Div(panel_brier_gauges(), className="col-12")], className="grid12"),
-                     html.Div([html.Div(panel_blotter(), className="col-12")], className="grid12")])
+                     html.Div([html.Div(panel_phone_flips_recent(), className="col-12")], className="grid12"),
+                     html.P(["The older daily-market research (model alerts, per-city skill and the day-ahead "
+                             "signal blotter) is now on the ", dcc.Link("Model & accuracy", href="/model"),
+                             " page."], className="quiet")])
 
 
 def render_markets():
@@ -4746,18 +4868,28 @@ def render_model():
                      kpi_spark_row()]
                     + _content_forecasts()
                     + _content_accuracy()
-                    + [html.Div([html.Div(panel_model_compare(), className="col-12")], className="grid12")])
+                    + [html.Div([html.Div(panel_model_compare(), className="col-12")], className="grid12"),
+                       html.H3("Older daily-market research", style={"margin": "18px 0 4px"}),
+                       html.Div("Moved here from the Overview on 2026-11-29. These follow the day-ahead model and "
+                                "the daily streams that left the paper book on November 23 to 26.", className="sub"),
+                       html.Div([html.Div(panel_alerts(), className="col-5"),
+                                 html.Div(panel_city_network(), className="col-7")], className="grid12"),
+                       html.Div([html.Div(panel_strategy_perf(), className="col-12")], className="grid12"),
+                       html.Div([html.Div(panel_brier_gauges(), className="col-12")], className="grid12"),
+                       html.Div([html.Div(panel_blotter(), className="col-12")], className="grid12")])
 
 
 # ============================================================================================
 # PHONE EDGE (owner 2026-11-28: "add the phone edges to the website"). Paper only; producer tables
 # phone_edge_summary / phone_edge_flips / phone_edge_projection (src/build_dashboard_dataset.py).
 # ============================================================================================
-_PHONE_LABELS = [("status", "Status"), ("counting_from_utc", "Counting from"), ("lines", "Lines"),
-                 ("flips_since_fix", "Flips since the fix"), ("flips_settled", "Settled"),
-                 ("paper_pnl_usd_since_fix", "Paper P&L since the fix ($)"),
-                 ("paper_c_per_contract_since_fix", "Per contract (c)"), ("pass_rule", "Pass rule"),
-                 ("resweep", "Re-sweep"), ("head_start", "Head start"), ("report_utc", "Last report (UTC)")]
+_PHONE_LABELS = [("status", "Status"), ("lines", "Lines"), ("hold", "Holding the line"),
+                 ("flips_since_fix", "Flips since the Nov 28 fix"), ("flips_settled", "Settled"),
+                 ("paper_pnl_usd_since_fix", "Strategy paper P&L since the fix ($)"),
+                 ("t5_mean_c", "Test measure so far (c a contract, first fills)"),
+                 ("t5_range_c", "95% range (c)"), ("pass_rule", "Pass rule"),
+                 ("book_pnl_usd", "In the $1,000 book ($)"), ("book_sizing", "$1,000 book size per flip"),
+                 ("last_flip", "Last flip"), ("resweep", "Re-sweep"), ("head_start", "Head start")]
 
 
 def panel_phone_edge():
@@ -4771,9 +4903,10 @@ def panel_phone_edge():
     body = [html.P("Kalshi's hourly temperature markets settle on the average of 5 to 8 airport weather stations "
                    "in each city. Some of those stations' automated phone lines read out the latest minute, about a "
                    "minute before Kalshi receives that same reading. We call those lines in the last 25 minutes of "
-                   "each hour. When a reading we hear moves the city's average across a market's strike, we buy the "
-                   "side it now favours, and keep buying the offers still priced on the old reading until Kalshi "
-                   "receives the new one.", className="lab-note", style={"maxWidth": "72ch"}),
+                   "each hour, and near the end of the hour a line that answers is kept open so later readings "
+                   "are heard too. When a reading we hear moves the city's average across a market's strike, "
+                   "we buy the side it now favours, and keep buying the offers still priced on the old reading "
+                   "until Kalshi receives the new one.", className="lab-note", style={"maxWidth": "72ch"}),
             pro_table(status, align_left=("Item", "Now"))]
     if not proj.empty:
         def _num(v, f):
@@ -4786,18 +4919,15 @@ def panel_phone_edge():
         pv["usd_mo"] = pv["usd_mo"].map(lambda v: _num(v, "{:+,.0f}"))
         pv["book_usd_mo"] = pv["book_usd_mo"].map(lambda v: _num(v, "{:+,.0f}"))
         pv = pv.rename(columns={"scenario": "Scenario", "chance": "Rough guess", "flips_mo": "Flips a month",
-                                "usd_mo": "Strategy $ a month", "book_usd_mo": "$1,000 book $ a month",
+                                "usd_mo": "Strategy $ a month", "book_usd_mo": "$1,000 book $ a month (old $100 size)",
                                 "what_happens": "What happens"})
-        body += [html.H4(f"Monthly outlook by scenario (paper, unvalidated; {kv.get('flips_settled', '0')} settled "
-                         "flips since the fix)", style={"margin": "14px 0 4px"}),
+        body += [html.H4(f"Monthly outlook by scenario (paper, unvalidated; built Nov 28, before holding the line "
+                         f"and the new book size; {kv.get('flips_settled', '0')} settled flips since the fix)",
+                         style={"margin": "14px 0 4px"}),
                  pro_table(pv, align_left=("Scenario", "What happens"))]
     if not flips.empty:
-        fv = flips.rename(columns={"decided_utc": "Time (UTC)", "city": "City", "strike_f": "Strike (F)",
-                                   "side": "Side", "min_to_close": "Min to close", "contracts": "Contracts",
-                                   "resweep_contracts": "Of which re-sweep", "avg_price": "Avg price",
-                                   "result": "Result", "paper_pnl_usd": "Paper P&L ($)"})
         body += [html.H4("Flips since the engine fix", style={"margin": "14px 0 4px"}),
-                 pro_table(fv, max_rows=25, align_left=("City", "Side", "Result"))]
+                 _phone_flips_table(flips, 25)]
     return panel("Hourly markets: airport weather readings by phone", body,
                  caption="Paper only. Flips count from the engine fix on Nov 28 22:10 UTC; the scenario table is a "
                          "range of outcomes with rough guesses attached, not a forecast, and the paper test decides.",
@@ -4813,21 +4943,25 @@ def panel_phone_edge():
                          "from held-out order-book "
                          "data (64 flips at 3 to 10 minutes, 10 at 0 to 3), flip counts from a call simulator "
                          "calibrated to the live calls; the pass rule is 40 settled flips averaging +10c or more "
-                         "per contract with a 95% range above zero. The $1,000-book column books only each flip's "
-                         "first fill at $100 (under 10 minutes) or $50, at most 10% of the book."))
+                         "per contract with a 95% range above zero. The $1,000-book column of the scenario table "
+                         "uses the old size ($100 under 10 minutes, $50 at 10-25, at most 300 contracts). From 3 pm "
+                         "ET on Nov 29 the book takes up to $150 a flip (under 10 minutes) or $75 (10-25), never "
+                         "more than 10% of the book (the current cap is in the size row above), at most 1,000 "
+                         "contracts and never more than the flip's own first fill."))
 
 
 def render_edges():
     """Edges & Validation = the old Edges + Multi-City + Forward-Validation pages."""
     return html.Div(
-        [section("Edges & Validation — Per-City Signal & Pre-Registered Gates"),
+        [section("Edges & Validation — Hourly phone flips first, then everything else we test"),
          html.Div([html.Div(panel_phone_edge(), className="col-12")], className="grid12")]
         + _content_edges_core()
         + [html.Div([html.Div(panel_dailylow_edge(), className="col-12")], className="grid12"),
            html.H3("Multi-City S1", style={"margin": "14px 0 4px"})]
         + _content_multicity()
         + [html.H3("Forward Validation", style={"margin": "14px 0 4px"})]
-        + _content_forward())
+        + _content_forward()
+        + [html.Div([html.Div(panel_research_edge_signals(), className="col-12")], className="grid12")])
 
 
 def render_capacity():
@@ -5515,10 +5649,10 @@ def _system_status():
     a = table("alerts")
     sev = set(str(s).upper() for s in a["severity"]) if (not a.empty and "severity" in a) else set()
     if "CRITICAL" in sev:
-        return html.Span("Something is broken: see the alerts on the Overview page.",
+        return html.Span("Something is broken: see the alerts on the Model & accuracy page.",
                          className="sb-item sb-bad")
     if "HIGH" in sev:
-        return html.Span("One check needs attention: see the alerts on the Overview page.",
+        return html.Span("One check needs attention: see the alerts on the Model & accuracy page.",
                          className="sb-item sb-warn")
     return html.Span("All checks passing.", className="sb-item sb-ok")
 
@@ -5696,8 +5830,25 @@ def _live(_n):
     now = datetime.now(timezone.utc)
     cn = table("city_network")
     tk = []
-    # HONEST market-style ticker strip: per-city day-ahead forecast high + the validated paper edge as the
-    # green/red "delta". Real public signals (forecast + our paper edge) -- NOT invented SPX/VIX, NOT P&L.
+    kv = _phone_kv()                                 # 11-29: the strip leads with the phone stream (paper)
+    if kv:
+        tk.append(html.Div(html.Span("Phone flips (paper)", className="k"), className="ticker"))
+        tk.append(html.Div([html.Span("settled ", className="k"),
+                            html.Span(kv.get("t5_n", kv.get("flips_settled", "0")), className="v")],
+                           className="ticker", title="test flips settled since the Nov 28 engine fix (of 40)"))
+        if kv.get("t5_mean_c", "n/a") != "n/a":
+            tk.append(html.Div([html.Span("per contract ", className="k"),
+                                html.Span(kv["t5_mean_c"] + "c", className="v")], className="ticker",
+                               title="first fills, after fees, paper; far too few to judge"))
+        try:
+            _b = float(kv.get("book_pnl_usd"))
+            tk.append(html.Div([html.Span("in the book ", className="k"),
+                                html.Span(f"{'+' if _b >= 0 else '−'}${abs(_b):,.0f}", className="v")],
+                               className="ticker", title="the $1,000 paper book's phone-flip stream, paper"))
+        except (TypeError, ValueError):
+            pass
+        tk.append(html.Div("", className="ticker", style={"width": "40px"}))   # clear of the right-edge fade
+        cn = cn.iloc[0:0]                            # the old forecast-high strip stays off
     if not cn.empty:
         tk.append(html.Div(html.Span("Forecast highs", className="k"), className="ticker"))
         # WP-01: show ALL wired cities (was head(6) -> silently dropped the 7th+ city from the strip).
